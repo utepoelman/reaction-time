@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reaction Time Tester</title>
+<style>
+  :root {
+    --bg-color: #ffffff;
+    --text-color: #000000;
+    --button-bg: #eeeeee;
+    --button-border: #999999;
+    --timer-bg: #f5f5f5;
+    --box-bg: #ffffff;
+    --box-text: #000000;
+  }
+  body.dark-mode {
+    --bg-color: #111111;
+    --text-color: #ffffff;
+    --button-bg: #222222;
+    --button-border: #666666;
+    --timer-bg: #000000;
+    --box-bg: #000000;
+    --box-text: #ffffff;
+  }
+  body {
+    background-color: var(--bg-color);
+    color: var(--text-color);
+    font-family: monospace, sans-serif;
+    margin: 0;
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    box-sizing: border-box;
+    user-select: none;
+  }
+  #controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 20px;
+    z-index: 10;
+  }
+  button, select {
+    background-color: var(--button-bg);
+    color: var(--text-color);
+    border: 1px solid var(--button-border);
+    padding: 6px 12px;
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  #test-area {
+    width: 100%;
+    max-width: 700px;
+    height: 320px;
+    border: 2px solid var(--text-color);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background-color: var(--box-bg);
+    color: var(--box-text);
+    cursor: pointer;
+    transition: background-color 0.1s ease;
+    text-align: center;
+    padding: 20px;
+    box-sizing: border-box;
+  }
+  #status-message {
+    font-size: 24px;
+    font-weight: bold;
+    margin-bottom: 10px;
+  }
+  #sub-message {
+    font-size: 14px;
+  }
+  #results-container {
+    margin-top: 25px;
+    width: 100%;
+    max-width: 700px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .hidden { display: none !important; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-bottom: 15px;
+  }
+  th, td {
+    border: 1px solid var(--button-border);
+    padding: 8px 12px;
+    text-align: center;
+  }
+  th {
+    background-color: var(--timer-bg);
+  }
+  .export-group {
+    display: flex;
+    gap: 10px;
+  }
+</style>
+</head>
+<body>
+
+<div id="controls">
+  <button id="btn-fullscreen">Full Screen</button>
+  <select id="colour-select">
+    <option value="Green">Target Colour: Green</option>
+    <option value="Red">Target Colour: Red</option>
+    <option value="Blue">Target Colour: Blue</option>
+    <option value="Yellow">Target Colour: Yellow</option>
+  </select>
+  <select id="trials-select">
+    <option value="1">1 Trial</option>
+    <option value="3" selected>3 Trials</option>
+    <option value="5">5 Trials</option>
+    <option value="10">10 Trials</option>
+  </select>
+  <select id="theme-select">
+    <option value="light">Light Theme</option>
+    <option value="dark">Dark Theme</option>
+  </select>
+</div>
+
+<div id="test-area" tabindex="0">
+  <div id="status-message">Press Spacebar or Click Here to Start</div>
+  <div id="sub-message">Get ready to react when the colour changes!</div>
+</div>
+
+<div id="results-container">
+  <table id="results-table" class="hidden">
+    <thead>
+      <tr>
+        <th>Trial</th>
+        <th>Mode</th>
+        <th>Target Colour</th>
+        <th>Delay (ms)</th>
+        <th>Reaction Time (ms)</th>
+      </tr>
+    </thead>
+    <tbody id="results-body">
+    </tbody>
+  </table>
+  <div class="export-group">
+    <button id="btn-export-csv" disabled>Download CSV</button>
+    <button id="btn-copy-clipboard" disabled>Copy to Clipboard</button>
+  </div>
+</div>
+
+<script>
+const COLOUR_HEX_MAP = {
+  'Green': '#00ff00',
+  'Red': '#ff0000',
+  'Blue': '#0088ff',
+  'Yellow': '#ffaa00'
+};
+
+let state = 'IDLE'; // IDLE, WAITING, READY, FINAL_HOLD, COMPLETE, FAULT
+let targetColourName = 'Green';
+let totalTrials = 3;
+let currentTrial = 0;
+let trialResults = [];
+
+let timerId = null;
+let delayStartTime = 0;
+let actualDelayMs = 0;
+let reactionStartTime = 0;
+
+const testArea = document.getElementById('test-area');
+const statusMsg = document.getElementById('status-message');
+const subMsg = document.getElementById('sub-message');
+const resultsTable = document.getElementById('results-table');
+const resultsBody = document.getElementById('results-body');
+const exportCsvBtn = document.getElementById('btn-export-csv');
+const copyClipBtn = document.getElementById('btn-copy-clipboard');
+
+document.getElementById('colour-select').addEventListener('change', (e) => {
+  targetColourName = e.target.value;
+});
+
+document.getElementById('trials-select').addEventListener('change', (e) => {
+  totalTrials = parseInt(e.target.value, 10);
+  resetTest();
+});
+
+function isDarkMode() {
+  return document.body.classList.contains('dark-mode');
+}
+
+function resetTest() {
+  clearTimeout(timerId);
+  state = 'IDLE';
+  currentTrial = 0;
+  trialResults = [];
+  testArea.style.backgroundColor = '';
+  testArea.style.color = '';
+  statusMsg.textContent = "Press Spacebar or Click Here to Start";
+  subMsg.textContent = `Target Colour set. ${totalTrials} trial(s) configured.`;
+  resultsTable.classList.add('hidden');
+  updateTable();
+}
+
+function triggerStart() {
+  if (state === 'FINAL_HOLD') return;
+
+  if (state === 'IDLE' || state === 'COMPLETE' || state === 'FAULT') {
+    if (state === 'COMPLETE') {
+      currentTrial = 0;
+      trialResults = [];
+      resultsTable.classList.add('hidden');
+      updateTable();
+    }
+    startWaitingPhase();
+  } else if (state === 'WAITING') {
+    // False start logic: cancel timer, mark fault, but preserve existing completed trials
+    clearTimeout(timerId);
+    state = 'FAULT';
+    testArea.style.backgroundColor = '#ff4444';
+    testArea.style.color = '#ffffff';
+    statusMsg.textContent = "Too early!";
+    subMsg.textContent = `Trial ${currentTrial + 1} ignored. Press Spacebar to redo trial ${currentTrial + 1} of ${totalTrials}.`;
+  } else if (state === 'READY') {
+    // Successful hit
+    const reactionTime = Math.round(performance.now() - reactionStartTime);
+    const themeName = isDarkMode() ? 'Dark' : 'Light';
+
+    trialResults.push({
+      trialNum: currentTrial + 1,
+      mode: themeName,
+      colour: targetColourName,
+      delay: actualDelayMs,
+      reactionTime: reactionTime
+    });
+
+    currentTrial++;
+
+    if (currentTrial < totalTrials) {
+      state = 'IDLE';
+      testArea.style.backgroundColor = '';
+      testArea.style.color = '';
+      statusMsg.textContent = `${reactionTime} ms!`;
+      subMsg.textContent = `Trial ${currentTrial} of ${totalTrials} finished. Press Space for next trial.`;
+    } else {
+      // Final trial delay display
+      state = 'FINAL_HOLD';
+      testArea.style.backgroundColor = '';
+      testArea.style.color = '';
+      statusMsg.textContent = `${reactionTime} ms!`;
+      subMsg.textContent = "Final trial complete...";
+
+      setTimeout(() => {
+        state = 'COMPLETE';
+        statusMsg.textContent = "All Trials Completed!";
+        subMsg.textContent = "Check your results below. Press Space to run test again.";
+        resultsTable.classList.remove('hidden');
+        updateTable();
+      }, 1000);
+    }
+  }
+}
+
+function startWaitingPhase() {
+  state = 'WAITING';
+  testArea.style.backgroundColor = '';
+  testArea.style.color = '';
+  statusMsg.textContent = "Wait for colour change...";
+  subMsg.textContent = `Trial ${currentTrial + 1} of ${totalTrials}`;
+
+  // Random delay between 1,000ms (1s) and 10,000ms (10s)
+  const randomDelay = Math.floor(Math.random() * 9000) + 1000;
+  delayStartTime = performance.now();
+
+  timerId = setTimeout(() => {
+    state = 'READY';
+    actualDelayMs = Math.round(performance.now() - delayStartTime);
+    
+    const hexColour = COLOUR_HEX_MAP[targetColourName];
+    testArea.style.backgroundColor = hexColour;
+    testArea.style.color = (targetColourName === 'Yellow') ? '#000000' : '#ffffff';
+    
+    statusMsg.textContent = "PRESS NOW!";
+    subMsg.textContent = "";
+    reactionStartTime = performance.now();
+  }, randomDelay);
+}
+
+function updateTable() {
+  if (trialResults.length === 0) {
+    resultsBody.innerHTML = '';
+    exportCsvBtn.disabled = true;
+    copyClipBtn.disabled = true;
+    return;
+  }
+
+  let html = '';
+  let sumReaction = 0;
+  let sumDelay = 0;
+
+  trialResults.forEach((res) => {
+    sumReaction += res.reactionTime;
+    sumDelay += res.delay;
+    html += `<tr>
+      <td>Trial ${res.trialNum}</td>
+      <td>${res.mode}</td>
+      <td>${res.colour}</td>
+      <td>${res.delay}</td>
+      <td>${res.reactionTime}</td>
+    </tr>`;
+  });
+
+  const avgReaction = Math.round(sumReaction / trialResults.length);
+  const avgDelay = Math.round(sumDelay / trialResults.length);
+
+  html += `<tr style="font-weight: bold; background-color: var(--timer-bg);">
+    <td colspan="3">Average</td>
+    <td>${avgDelay}</td>
+    <td>${avgReaction}</td>
+  </tr>`;
+
+  resultsBody.innerHTML = html;
+  exportCsvBtn.disabled = false;
+  copyClipBtn.disabled = false;
+}
+
+// Global Keypress Handling
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    triggerStart();
+  }
+});
+
+testArea.addEventListener('click', () => {
+  triggerStart();
+});
+
+// CSV Export Handler
+exportCsvBtn.addEventListener('click', () => {
+  if (trialResults.length === 0) return;
+
+  let csvContent = "data:text/csv;charset=utf-8,Trial,Mode,Target Colour,Delay (ms),Reaction Time (ms)\n";
+  trialResults.forEach((res) => {
+    csvContent += `Trial ${res.trialNum},${res.mode},${res.colour},${res.delay},${res.reactionTime}\n`;
+  });
+  
+  const avgReaction = Math.round(trialResults.reduce((a, b) => a + b.reactionTime, 0) / trialResults.length);
+  const avgDelay = Math.round(trialResults.reduce((a, b) => a + b.delay, 0) / trialResults.length);
+  csvContent += `Average,-,-,${avgDelay},${avgReaction}\n`;
+
+  const encodedUri = encodeURI(csvContent);
+  const link = document.createElement("a");
+  link.setAttribute("href", encodedUri);
+  link.setAttribute("download", "reaction_times.csv");
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+});
+
+// Copy to Clipboard Handler
+copyClipBtn.addEventListener('click', () => {
+  if (trialResults.length === 0) return;
+
+  let textContent = "Trial\tMode\tTarget Colour\tDelay (ms)\tReaction Time (ms)\n";
+  trialResults.forEach((res) => {
+    textContent += `Trial ${res.trialNum}\t${res.mode}\t${res.colour}\t${res.delay}\t${res.reactionTime}\n`;
+  });
+
+  const avgReaction = Math.round(trialResults.reduce((a, b) => a + b.reactionTime, 0) / trialResults.length);
+  const avgDelay = Math.round(trialResults.reduce((a, b) => a + b.delay, 0) / trialResults.length);
+  textContent += `Average\t-\t-\t${avgDelay}\t${avgReaction}\n`;
+
+  navigator.clipboard.writeText(textContent).then(() => {
+    alert("Data copied to clipboard! You can paste (Ctrl+V / Cmd+V) directly into Excel or Sheets.");
+  });
+});
+
+// Fullscreen API Logic
+const fsBtn = document.getElementById('btn-fullscreen');
+fsBtn.addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen();
+  } else {
+    document.exitFullscreen();
+  }
+});
+
+document.addEventListener('fullscreenchange', () => {
+  fsBtn.textContent = document.fullscreenElement ? "Exit Full Screen" : "Full Screen";
+});
+
+// Theme switcher
+document.getElementById('theme-select').addEventListener('change', (e) => {
+  document.body.classList.toggle('dark-mode', e.target.value === 'dark');
+});
+</script>
+</body>
+</html>
