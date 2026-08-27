@@ -104,6 +104,8 @@
   .export-group {
     display: flex;
     gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
   }
 </style>
 </head>
@@ -150,7 +152,8 @@
   </table>
   <div class="export-group">
     <button id="btn-export-csv" disabled>Download CSV</button>
-    <button id="btn-copy-clipboard" disabled>Copy to Clipboard</button>
+    <button id="btn-copy-with-headers" disabled>Copy with Headers</button>
+    <button id="btn-copy-data-only" disabled>Copy Data Only</button>
   </div>
 </div>
 
@@ -179,7 +182,8 @@ const subMsg = document.getElementById('sub-message');
 const resultsTable = document.getElementById('results-table');
 const resultsBody = document.getElementById('results-body');
 const exportCsvBtn = document.getElementById('btn-export-csv');
-const copyClipBtn = document.getElementById('btn-copy-clipboard');
+const copyHeadersBtn = document.getElementById('btn-copy-with-headers');
+const copyDataBtn = document.getElementById('btn-copy-data-only');
 
 document.getElementById('colour-select').addEventListener('change', (e) => {
   targetColourName = e.target.value;
@@ -295,7 +299,8 @@ function updateTable() {
   if (trialResults.length === 0) {
     resultsBody.innerHTML = '';
     exportCsvBtn.disabled = true;
-    copyClipBtn.disabled = true;
+    copyHeadersBtn.disabled = true;
+    copyDataBtn.disabled = true;
     return;
   }
 
@@ -326,7 +331,8 @@ function updateTable() {
 
   resultsBody.innerHTML = html;
   exportCsvBtn.disabled = false;
-  copyClipBtn.disabled = false;
+  copyHeadersBtn.disabled = false;
+  copyDataBtn.disabled = false;
 }
 
 // Global Keypress Handling
@@ -363,22 +369,56 @@ exportCsvBtn.addEventListener('click', () => {
   document.body.removeChild(link);
 });
 
-// Copy to Clipboard Handler
-copyClipBtn.addEventListener('click', () => {
+// Clipboard Helper
+function copyToClipboard(text, btnElement, originalLabel) {
+  navigator.clipboard.writeText(text).then(() => {
+    btnElement.textContent = 'Copied!';
+    setTimeout(() => {
+      btnElement.textContent = originalLabel;
+    }, 1500);
+  }).catch(() => {
+    alert('Failed to copy metrics to clipboard.');
+  });
+}
+
+function getHorizontalRowData() {
+  const mode = trialResults[0].mode;
+  const colour = trialResults[0].colour;
+  
+  let headers = ['Theme', 'Target Colour'];
+  let values = [mode, colour];
+
+  let sumReaction = 0;
+  let sumDelay = 0;
+
+  trialResults.forEach(r => {
+    sumDelay += r.delay;
+    sumReaction += r.reactionTime;
+    headers.push(`T${r.trialNum} Delay (ms)`, `T${r.trialNum} Reaction (ms)`);
+    values.push(r.delay, r.reactionTime);
+  });
+
+  const avgDelay = Math.round(sumDelay / trialResults.length);
+  const avgReaction = Math.round(sumReaction / trialResults.length);
+
+  headers.push('Average Delay (ms)', 'Average Reaction (ms)');
+  values.push(avgDelay, avgReaction);
+
+  return { headers, values };
+}
+
+copyHeadersBtn.addEventListener('click', (e) => {
   if (trialResults.length === 0) return;
+  const { headers, values } = getHorizontalRowData();
+  const textToCopy = `${headers.join('\t')}\n${values.join('\t')}`;
+  copyToClipboard(textToCopy, e.target, 'Copy with Headers');
+});
 
-  let textContent = "Trial\tMode\tTarget Colour\tDelay (ms)\tReaction Time (ms)\n";
-  trialResults.forEach((res) => {
-    textContent += `Trial ${res.trialNum}\t${res.mode}\t${res.colour}\t${res.delay}\t${res.reactionTime}\n`;
-  });
-
-  const avgReaction = Math.round(trialResults.reduce((a, b) => a + b.reactionTime, 0) / trialResults.length);
-  const avgDelay = Math.round(trialResults.reduce((a, b) => a + b.delay, 0) / trialResults.length);
-  textContent += `Average\t-\t-\t${avgDelay}\t${avgReaction}\n`;
-
-  navigator.clipboard.writeText(textContent).then(() => {
-    alert("Data copied to clipboard! You can paste (Ctrl+V / Cmd+V) directly into Excel or Sheets.");
-  });
+copyDataBtn.addEventListener('click', (e) => {
+  if (trialResults.length === 0) return;
+  const { values } = getHorizontalRowData();
+  const textToCopy = values.join('\t');
+  copyToClipboard(textToCopy, e.target, 'Copy Data Only');
 });
 
 // Fullscreen API Logic
